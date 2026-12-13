@@ -1,12 +1,26 @@
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 offers only old TLS by default, and pkgs.tailscale.com drops those connections
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# The progress bar makes Invoke-WebRequest download many times slower in 5.1
+$ProgressPreference = 'SilentlyContinue'
 $pub = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC9y9uv8MHvIUk3uJND634+VAXy31FV2kds78d+yppXc treasure-mac-ezpost-windows'
 $name = Read-Host 'Name for this server on Tailscale (server7 or server2)'
 
-$msi = "$env:TEMP\tailscale.msi"
-Invoke-WebRequest 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi' -OutFile $msi
-Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait
-# --unattended keeps Tailscale connected after the remote-desktop user logs off
-& 'C:\Program Files\Tailscale\tailscale.exe' up --unattended --hostname=$name
+$ts = 'C:\Program Files\Tailscale\tailscale.exe'
+if (-not (Test-Path $ts)) {
+  $msi = "$env:TEMP\tailscale.msi"
+  $url = 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi'
+  $got = $false
+  try { Invoke-WebRequest $url -OutFile $msi; $got = $true } catch { }
+  if (-not $got -and (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
+    curl.exe -fsSL -o $msi $url
+    $got = $LASTEXITCODE -eq 0
+  }
+  if (-not $got) { throw 'This server cannot download Tailscale. Install it in the browser from tailscale.com/download/windows, then run this script again.' }
+  Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait
+}
+# --unattended keeps Tailscale connected after the remote-desktop user logs off; --reset stops "up" refusing when the app already signed in
+& $ts up --reset --unattended --hostname=$name
 
 $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
 if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
@@ -29,7 +43,7 @@ Restart-Service sshd
 
 Write-Host ''
 Write-Host '---- send this to Treasure ----'
-Write-Host "Tailscale IP : $(& 'C:\Program Files\Tailscale\tailscale.exe' ip -4)"
+Write-Host "Tailscale IP : $(& $ts ip -4)"
 Write-Host "Login user   : $env:USERNAME"
 Write-Host "Windows      : $((Get-CimInstance Win32_OperatingSystem).Caption)"
 Write-Host "Firewall on  : $((Get-NetFirewallProfile | Where-Object Enabled).Name -join ', ')"
