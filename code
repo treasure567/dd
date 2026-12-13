@@ -1,0 +1,1 @@
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; Set-ExecutionPolicy -Scope Process Bypass -Force; .\enable-access.ps1
